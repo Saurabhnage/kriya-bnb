@@ -2,8 +2,8 @@ import "server-only";
 import { BaseError, ContractFunctionRevertedError, type Address, type Hex } from "viem";
 import { adminWallet, agentWallet, publicClient } from "./chain";
 import { deployment } from "../config";
-import { KriyaExecutorAbi, KriyaStrategyRegistryAbi } from "../generated/abis";
-import { evaluateHealth, type StrategyView } from "../policy";
+import { KriyaExecutorAbi, KriyaMandateAbi, KriyaStrategyRegistryAbi } from "../generated/abis";
+import { evaluateHealth, unsafeExposureBps, type StrategyView } from "../policy";
 import { propose, type DecisionInput, type Proposal } from "./agent";
 import { listMandateUsers, readSnapshot, readStrategies } from "./state";
 import { getRiskFeed, journal } from "./store";
@@ -46,6 +46,8 @@ export async function decisionInput(user: Address, risks?: Record<string, number
     memory: { mode: memoryMode(), market: marketMem, decisions: decisionMem },
   };
 }
+
+const isRevert = (err: unknown) => err instanceof BaseError && err.walk((e) => e instanceof ContractFunctionRevertedError) !== null;
 
 export function decodeRevert(err: unknown): string {
   if (err instanceof BaseError) {
@@ -220,13 +222,17 @@ export async function runKeeper(only?: Address, onStep?: (step: LoopStep) => voi
 
 /** Demonstrate the constraint layer: submit a deliberately unsafe allocation onchain and let it revert. */
 export async function guardrailTest(user: Address) {
-  const strategies = await readStrategies();
+  const [strategies, mandate] = await Promise.all([
+    readStrategies(),
+    publicClient.readContract({ address: deployment.mandate, abi: KriyaMandateAbi, functionName: "getMandate", args: [user] }),
+  ]);
   const b = strategies.find((s) => s.name.startsWith("Strategy B"))!;
-  const a = strategies.find((s) => s.name.startsWith("Strategy A"))!;
-  const args = [user, [b.address as Address, a.address as Address], [6000, 1500], "UNSAFE TEST: 60% into one strategy"] as const;
+  const bps = unsafeExposureBps(mandate.params.maxExposureBps);
+  const pct = bps / 100;
+  const args = [user, [b.address as Address], [bps], `UNSAFE TEST: ${pct}% into one strategy`] as const;
   const wallet = agentWallet();
 
-  let reason = "unknown";
+  let reason: string | null = null;
   try {
     await publicClient.simulateContract({
       account: wallet.account,
@@ -235,11 +241,13 @@ export async function guardrailTest(user: Address) {
       functionName: "executeAllocation",
       args,
     });
-    reason = "unexpectedly passed simulation";
   } catch (err) {
+    // an RPC failure says nothing about the contract, so it must not lead to a broadcast
+    if (!isRevert(err)) throw err;
     reason = decodeRevert(err);
   }
-  // Broadcast anyway with a fixed gas limit so the revert is recorded onchain as evidence.
+  if (reason === null) throw new Error(`Guardrail test not sent: the contract would accept ${pct}% in Strategy B`);
+  // The dry run reverted: broadcast with a fixed gas limit so the revert is recorded onchain as evidence.
   const hash = await wallet.writeContract({
     address: deployment.executor,
     abi: KriyaExecutorAbi,
@@ -251,11 +259,11 @@ export async function guardrailTest(user: Address) {
   await journal({
     user,
     kind: "guardrail",
-    title: `Guardrail test: unsafe proposal (Strategy B 60%) ${receipt.status === "reverted" ? "REVERTED onchain" : "was not reverted"}`,
+    title: `Guardrail test: unsafe proposal (Strategy B ${pct}%) ${receipt.status === "reverted" ? "REVERTED onchain" : "was not reverted"}`,
     detail: reason,
     txHash: hash,
     // chain position, so "did the guardrail run after the allocation?" never compares block time with wall time
     data: { blockNumber: Number(receipt.blockNumber) },
   });
-  return { hash, status: receipt.status, reason };
+  return { hash, status: receipt.status, reason, pct };
 }

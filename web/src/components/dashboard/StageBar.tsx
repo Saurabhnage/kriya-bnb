@@ -134,10 +134,11 @@ export function StageBar({ state, readOnly, running, previewing, onRun, onPrevie
                 )}
               {button("guard", "Guardrail test", () =>
                 run("guard", async () => {
-                  const r = await api<{ hash: string; status: string; reason: string }>("/api/agent/guardrail", { user: s.user });
-                  const url = r.hash ? txUrl(r.hash) : null;
+                  const r = await api<{ hash: string; status: string; reason: string; pct: number }>("/api/agent/guardrail", { user: s.user });
+                  if (r.status !== "reverted") throw new Error(`Guardrail test failed: a ${r.pct}% allocation was not rejected (tx ${r.hash}).`);
+                  const url = txUrl(r.hash);
                   toast.success(
-                    `Guardrail held: an unsafe 60% allocation was ${r.status === "reverted" ? "rejected by the contract" : r.status} (${r.reason}).`,
+                    `Guardrail held: an unsafe ${r.pct}% allocation was rejected by the contract (${r.reason}).`,
                     url ? { label: "See the revert on BscScan ↗", href: url } : undefined,
                   );
                 }),
