@@ -149,6 +149,12 @@ export function evaluateHealth(
 }
 
 /**
+ * Single-strategy share for the guardrail test: 60%, or 10 points above the mandate's exposure cap
+ * when that is higher, so it breaks every mandate (the contract checks exposure before the total).
+ */
+export const unsafeExposureBps = (maxExposureBps: number) => Math.max(6_000, maxExposureBps + 1_000);
+
+/**
  * Deterministic optimizer: the transparent baseline and the safety fallback for the LLM.
  * Keeps the mandated reserve, then fills eligible strategies (risk within mandate) in order of
  * yield, each up to the exposure cap, while portfolio risk stays within the mandate.

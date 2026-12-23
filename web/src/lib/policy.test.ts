@@ -2,7 +2,7 @@
 // contracts/test/Kriya.t.sol so the TypeScript copy and KriyaExecutor cannot drift apart.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateHealth, optimizeAllocation, validateAllocation, type MandateParams, type StrategyView } from "./policy";
+import { evaluateHealth, optimizeAllocation, unsafeExposureBps, validateAllocation, type MandateParams, type StrategyView } from "./policy";
 
 const params: MandateParams = {
   maxRisk: 40,
@@ -110,4 +110,14 @@ test("health flags a breached strategy, exposure drift and portfolio risk", () =
   const empty = evaluateHealth(params, all, universe(), [], 0n);
   assert.equal(empty.totalValue, 0n);
   assert.equal(empty.violated, false);
+});
+
+test("the guardrail test split breaks the exposure cap of every mandate", () => {
+  assert.equal(unsafeExposureBps(4000), 6000);
+  assert.equal(unsafeExposureBps(6000), 7000);
+  for (let cap = 1; cap <= 10_000; cap++) {
+    const loose = { ...params, maxRisk: 100, minReserveBps: 0, maxExposureBps: cap };
+    const v = validateAllocation(loose, all, universe(), [{ strategy: B, bps: unsafeExposureBps(cap) }]);
+    assert.equal(v.ok ? "ok" : v.error, "ExposureExceeded", `cap ${cap}`);
+  }
 });
