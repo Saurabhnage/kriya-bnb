@@ -32,6 +32,10 @@ echo "Atlas mock feeds: USDT $ATLAS_FEED_USDT_USD · BNB $ATLAS_FEED_BNB_USD"
 EXECUTOR=$(node -p "require('./deployments/31337.json').executor")
 cast send "$EXECUTOR" "setPegGuard(address,uint16,uint32)" "$ATLAS_FEED_USDT_USD" 100 86400 --rpc-url $RPC --private-key "$PK0" >/dev/null
 
+# the server writes risk scores with its own key, never the owner's
+PK3=$(cast wallet private-key "$MNEMONIC" 3)
+cast send "$(node -p "require('./deployments/31337.json').registry")" "setUpdater(address,bool)" "$(cast wallet address "$PK3")" true --rpc-url $RPC --private-key "$PK0" >/dev/null
+
 cd "$ROOT/web"
 npm run sync >/dev/null
 rm -rf .data   # local store: start from a clean state
@@ -40,7 +44,8 @@ echo calm > "$MOCK_MODE_FILE"
 PORT=4010 node scripts/market-fixtures.mjs > "$WORK/fixtures.log" 2>&1 & PIDS+=($!)
 
 export NEXT_PUBLIC_CHAIN_ID=31337 KRIYA_LLM=off
-export ADMIN_PRIVATE_KEY=$PK0 AGENT_PRIVATE_KEY=$(cast wallet private-key "$MNEMONIC" 2)
+export NEXT_PUBLIC_DEMO_MODE=on SESSION_SECRET=local-test-session-secret-0123456789 KEEPER_SECRET=local-test-keeper-secret-0123456789
+export RISK_UPDATER_PRIVATE_KEY=$PK3 AGENT_PRIVATE_KEY=$(cast wallet private-key "$MNEMONIC" 2)
 export CMC_API_KEY=fixture CMC_CACHE_MS=0 CMC_API_BASE=http://127.0.0.1:4010 COURNOT_API_BASE=http://127.0.0.1:4010
 unset COURNOT_API_KEY LIVING_BRAIN_API_KEY
 npx next dev -p 3001 > "$WORK/next.log" 2>&1 & PIDS+=($!)

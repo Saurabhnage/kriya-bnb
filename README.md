@@ -117,7 +117,7 @@ EXECUTE   signed report (kind 2) → KriyaExecutor.onReport → mandate check + 
 
 Only the configured Keystone forwarder can deliver reports (`ReceiverTemplate`), and a CRE allocation passes exactly the same onchain checks as the agent path, including the Atlas peg guard. The dashboard attributes every step to CRE or the keeper.
 
-Run it after deploying (needs the [CRE CLI](https://docs.chain.link/cre) and Bun, plus a funded BSC testnet key in `cre/.env` as `CRE_ETH_PRIVATE_KEY`):
+Run it after deploying (needs the [CRE CLI](https://docs.chain.link/cre) and Bun, plus a funded BSC testnet key in `cre/.env` as `CRE_ETH_PRIVATE_KEY` and the web app's `KEEPER_SECRET` as `KRIYA_KEEPER_SECRET`):
 
 ```bash
 cd cre && cre workflow simulate kriya-workflow --target bnb-settings --non-interactive --trigger-index 0 --broadcast
@@ -159,10 +159,15 @@ cd web && npm install && npm run sync && npm run dev
 
 ```
 NEXT_PUBLIC_CHAIN_ID=31337
-ADMIN_PRIVATE_KEY=<anvil account 0>
+RISK_UPDATER_PRIVATE_KEY=<anvil account 3>
 AGENT_PRIVATE_KEY=<anvil account 2>
+SESSION_SECRET=<any 32+ characters>
+KEEPER_SECRET=<any 32+ characters>
+NEXT_PUBLIC_DEMO_MODE=on
 ANTHROPIC_API_KEY=<optional: without it the deterministic optimizer decides>
 ```
+
+Approve the risk key once: `cast send <registry> "setUpdater(address,bool)" 0x90F79bf6EB2c4f870365E785982E1f101E93b906 true --rpc-url http://127.0.0.1:8545 --private-key <anvil account 0>` (the registry address is in `contracts/deployments/31337.json`).
 
 Add the Anvil network to MetaMask (RPC `http://127.0.0.1:8545`, chain id 31337), import an Anvil account and open http://localhost:3000. Any mandate can be viewed read-only at `/?view=<address>`.
 
@@ -178,7 +183,7 @@ PRIVATE_KEY=0x... AGENT_ADDRESS=0x... ATLAS_PEG_FEED=0x... ./scripts/deploy-bsc.
 
 `ATLAS_PEG_FEED` (an Atlas USDT/USD or USDC/USD feed on BSC testnet) is optional: the script checks that it answers `latestRoundData()` before deploying. Add `ETHERSCAN_API_KEY` to verify the contracts on testnet.bscscan.com. The script writes `contracts/deployments/97.json`, syncs the web app and writes the CRE config `cre/kriya-workflow/config.bnb.json` (set `AGENT_URL` to where the web app is reachable).
 
-Then copy `web/.env.example` to `web/.env.local`, set `NEXT_PUBLIC_CHAIN_ID=97` and the keys (`AGENT_PRIVATE_KEY`, `ADMIN_PRIVATE_KEY`, `ANTHROPIC_API_KEY`, `CMC_API_KEY`, `ATLAS_FEED_*`, `COURNOT_API_KEY`, `LIVING_BRAIN_API_KEY`), and run `npm run dev`. All keys are used server-side only.
+Then copy `web/.env.example` to `web/.env.local`, set `NEXT_PUBLIC_CHAIN_ID=97` and the keys (`AGENT_PRIVATE_KEY`, `RISK_UPDATER_PRIVATE_KEY`, `SESSION_SECRET`, `KEEPER_SECRET`, `ANTHROPIC_API_KEY`, `CMC_API_KEY`, `ATLAS_FEED_*`, `COURNOT_API_KEY`, `LIVING_BRAIN_API_KEY`), and run `npm run dev`. All keys are used server-side only. `RISK_UPDATER_PRIVATE_KEY` must be a separate wallet with a little tBNB: the owner approves it once with `setUpdater(address, true)` on KriyaStrategyRegistry. Never put the owner's key on the server. For the scripted demo (scenario overrides, guardrail test, public demo mandate), also set `NEXT_PUBLIC_DEMO_MODE=on`; it is refused on mainnet.
 
 ---
 
@@ -201,7 +206,7 @@ Then copy `web/.env.example` to `web/.env.local`, set `NEXT_PUBLIC_CHAIN_ID=97` 
   - `executeAllocation` (agent key): a fallback path with no extra powers
 
   Typed reverts: `ExposureExceeded`, `StrategyRiskExceeded`, `PortfolioRiskExceeded`, `ReserveBelowMinimum`, `StrategyNotAllowed`, `DuplicateStrategy`, `DrawdownExceeded`, `MandateInactive`, `AutoRebalanceDisabled`, `ProtocolPaused`, `DeploymentFrozenByPeg`, `StalePegFeed`.
-- **KriyaStrategyRegistry** holds the allowlisted strategy universe and the verified risk scores (written by CRE reports through the executor, or by the keeper's owner key).
+- **KriyaStrategyRegistry** holds the allowlisted strategy universe and the verified risk scores (written by CRE reports through the executor, or by the keeper's risk key).
 
 Risk rule: every held strategy's risk must be ≤ `maxRisk`, and portfolio risk `(Σ bps·risk + reserveBps·2) / 10000` must be ≤ `maxRisk`.
 
@@ -210,7 +215,8 @@ Risk rule: every held strategy's risk must be ≤ `maxRisk`, and portfolio risk 
 | Layer | What runs | Command |
 | --- | --- | --- |
 | Contracts | 30 unit tests (including the CRE report path and the Atlas peg guard: on-peg, depeg freeze for agent and CRE, exits during depeg, stale feed, access control) + 4 fuzz properties (1,000 runs each: funds conserved, validator agrees with execution, every execution leaves the mandate compliant, a strategy above max risk is never held) | `cd contracts && forge test` |
-| Web | 47 tests: policy engine (incl. 2,000 random mandates), Market Risk Engine model, demo flow, errors, streaming | `cd web && npm test` |
+| Web | 52 tests: login tokens, policy engine (incl. 2,000 random mandates), Market Risk Engine model, demo flow, errors, streaming | `cd web && npm test` |
+| Access | 6 groups of checks with demo mode off: strangers, other wallets, forged logins and wrong service secrets are refused on every protected route | `cd web && npm run e2e:access` (setup in `web/scripts/e2e-access.mjs`) |
 | End to end | 15 checks against Anvil + the real API + wallet transactions: open mandate, allocate, guardrail revert, risk spike, verified rebalance, emergency exit, input validation, rate limits | `cd web && npm run e2e` (setup in `web/scripts/e2e.mjs`) |
 | CRE workflow | Typecheck (and WASM build with the CRE CLI) | `cd cre/kriya-workflow && bun install && bunx tsc --noEmit` |
 | Market end to end | 11 checks: CMC + Atlas scoring, Chainlink CRE report path, sell-off breach, onchain verify and exit, Atlas `PegChecked` evidence, depeg freeze and recovery, Living Brain recall, Cournot premium, scenario overrides | `./scripts/e2e-market-local.sh` |
@@ -232,6 +238,8 @@ GitHub Actions runs all of it on every push (`.github/workflows/ci.yml`).
 - Only the configured Keystone forwarder can deliver CRE reports. The agent key can only call `executeAllocation`, which runs the same checks. Funds can only move between the vault and allowlisted strategies.
 - The Atlas peg guard stops capital from being deployed during a stablecoin depeg and refuses to act on a stale feed.
 - User override: pause the mandate, `emergencyExit()` (which also pauses the mandate, so the agent cannot redeploy the capital) and `withdraw()`. Owner emergency pause: `KriyaExecutor.setPaused`.
+- API access: running the loop, asking for a proposal or executing one needs a free wallet signature (Sign-In with Ethereum), and only for your own mandate. Only the scheduler and Chainlink CRE, with `KEEPER_SECRET`, can act for everyone. Cournot checks change shared risk scores, so outside demo mode only `OPERATOR_ADDRESSES` can run them.
+- The server never holds the owner's key. Its risk key can only write risk scores, and the keeper refuses to start a write with the owner's key.
 - API keys stay server-side. Gas- and credit-spending API routes are rate limited.
 
 ## Business model and roadmap

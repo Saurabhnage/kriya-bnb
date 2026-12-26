@@ -4,12 +4,14 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, short, type CournotMarket, type MarketResponse, type StateResponse } from "@/lib/client";
 import { addressUrl } from "@/lib/config";
+import { useLogin } from "../useLogin";
 import { useToast } from "../Toasts";
 import { colorFor, Panel, relTime, useNow } from "./shared";
 
 /** KRIYA Market Risk Engine: CoinMarketCap + Atlas + Cournot → live risk scores, with Living Brain memory. */
 export function MarketPanel({ state, readOnly, onChanged }: { state: StateResponse; readOnly?: boolean; onChanged: () => void }) {
   const toast = useToast();
+  const login = useLogin();
   const now = useNow();
   const market = useQuery({ queryKey: ["market"], queryFn: () => api<MarketResponse>("/api/market"), refetchInterval: 30_000 });
   const data = market.data ?? null;
@@ -23,6 +25,7 @@ export function MarketPanel({ state, readOnly, onChanged }: { state: StateRespon
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
     try {
+      await login();
       await fn();
       await market.refetch();
       onChanged();

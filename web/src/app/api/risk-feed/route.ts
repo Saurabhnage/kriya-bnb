@@ -1,5 +1,6 @@
 import { getRiskFeed, journal, resetRiskFeed, setRisk } from "@/lib/server/store";
 import { readStrategies } from "@/lib/server/state";
+import { requireDemoMode } from "@/lib/server/auth";
 import { fail, json, limited } from "@/lib/server/http";
 import { clearOverrides, marketEnabled, refreshMarketRisk, setOverride } from "@/lib/server/market/engine";
 
@@ -17,9 +18,10 @@ export async function GET() {
 
 // Demo control: "change reality" (scenario override on top of live market risk). Body: { strategy, risk } or { reset: true }
 export async function POST(request: Request) {
-  const blocked = await limited("risk-feed-write", 20, 60);
-  if (blocked) return blocked;
   try {
+    requireDemoMode();
+    const blocked = await limited("risk-feed-write", 20, 60);
+    if (blocked) return blocked;
     const body = await request.json();
     if (body.reset) {
       await clearOverrides();

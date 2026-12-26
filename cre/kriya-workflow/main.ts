@@ -61,13 +61,13 @@ const fetchRiskFeed = (sender: HTTPSendRequester, config: Config): string => {
   )
 }
 
-const requestProposal = (sender: HTTPSendRequester, config: Config, payload: string): string => {
+const requestProposal = (sender: HTTPSendRequester, config: Config, payload: string, keeperSecret: string): string => {
   const resp = sender
     .sendRequest({
       url: `${config.agentUrl}/api/agent/propose`,
       method: "POST" as const,
       body: Buffer.from(new TextEncoder().encode(payload)).toString("base64"),
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${keeperSecret}` },
       // one node calls the agent; the rest reuse the cached response
       cacheSettings: { store: true, maxAge: "60s" },
     })
@@ -150,6 +150,7 @@ const onCron = (runtime: Runtime<Config>): string => {
   }
 
   // DETECT → DECIDE → CONSTRAIN → EXECUTE, per mandate
+  const keeperSecret = runtime.getSecret({ id: "KEEPER_SECRET" }).result().value
   const users = read<readonly Address[]>(runtime, evm, cfg.mandateAddress, MandateAbi as Abi, "users")
   for (const user of users) {
     const m = read<{
@@ -182,7 +183,7 @@ const onCron = (runtime: Runtime<Config>): string => {
     // DECIDE — the agent proposes using the CRE-verified risk view
     const risks = Object.fromEntries(verified.map((v) => [v.address.toLowerCase(), v.risk]))
     const proposalJson = http
-      .sendRequest(runtime, requestProposal, consensusIdenticalAggregation<string>())(cfg, JSON.stringify({ user, risks, source: "cre" }))
+      .sendRequest(runtime, requestProposal, consensusIdenticalAggregation<string>())(cfg, JSON.stringify({ user, risks, source: "cre" }), keeperSecret)
       .result()
     const p = JSON.parse(proposalJson) as { strategies: string[]; bps: number[]; rationale: string; engine: string; model: string | null }
     runtime.log(`[DECIDE] ${p.engine}${p.model ? ` (${p.model})` : ""}: ${p.strategies.map((s, i) => `${s.slice(0, 8)}=${p.bps[i]}`).join(", ")} — ${p.rationale}`)

@@ -1,6 +1,7 @@
 import { assessClaim, resolveClaim } from "@/lib/server/market/cournot";
 import { marketEnabled, refreshMarketRisk } from "@/lib/server/market/engine";
 import { journal } from "@/lib/server/store";
+import { requireLogin, requireOperator } from "@/lib/server/auth";
 import { fail, json, limited } from "@/lib/server/http";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,8 @@ export const maxDuration = 150;
 //       then the market risk engine rescores strategies with the new event-risk premium.
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
+    requireLogin(request);
+    const body = await request.json().catch(() => ({}));
     const claim = String(body.claim ?? "").trim().slice(0, 500);
     if (!claim) throw new Error("claim is required");
     if (body.action === "resolve") {
@@ -20,6 +22,7 @@ export async function POST(request: Request) {
       return json({ markets: await resolveClaim(claim) });
     }
     if (body.action === "assess") {
+      requireOperator(request);
       const blocked = await limited("cournot-assess", 3, 300);
       if (blocked) return blocked;
       const ids = Array.isArray(body.marketIds) ? body.marketIds.map(String).slice(0, 5) : [];
