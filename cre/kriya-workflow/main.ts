@@ -30,7 +30,7 @@ import { decodeFunctionResult, encodeAbiParameters, encodeFunctionData, parseAbi
 import { z } from "zod"
 import { MandateAbi, RegistryAbi, VaultAbi } from "./abi"
 // Same policy module the KRIYA agent uses — one rulebook across agent, CRE and contract.
-import { evaluateHealth, validateAllocation, type StrategyView } from "../../web/src/lib/policy"
+import { evaluateHealth, growthFrozen, validateAllocation, type StrategyView } from "../../web/src/lib/policy"
 
 const configSchema = z.object({
   schedule: z.string(),
@@ -176,6 +176,11 @@ const onCron = (runtime: Runtime<Config>): string => {
     }
     if (health.allocated && !m.params.autoRebalance) {
       runtime.log(`[DETECT] ${user}: at risk but auto-rebalance disabled — human action required`)
+      continue
+    }
+    const highWaterMark = read<bigint>(runtime, evm, cfg.vaultAddress, VaultAbi as Abi, "highWaterMark", [user])
+    if (!health.allocated && growthFrozen(m.params, highWaterMark, health.totalValue)) {
+      runtime.log(`[DETECT] ${user}: past the max loss, waiting for the owner to restart`)
       continue
     }
     runtime.log(`[DETECT] ${user}: ${health.allocated ? `MANDATE AT RISK — ${health.reasons.join("; ")}` : "idle capital awaiting allocation"}`)

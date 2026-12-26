@@ -42,6 +42,8 @@ export type StateResponse = {
     executionCount: number;
     block: string;
   };
+  /** Past the mandate's max loss: the agent may only shrink positions until the owner restarts. */
+  growthFrozen: boolean;
   feed: { updatedAt: number; source: string; risks: Record<string, number> };
   pending: { portfolioRisk: number; violated: boolean; reasons: string[] } | null;
   activity: {

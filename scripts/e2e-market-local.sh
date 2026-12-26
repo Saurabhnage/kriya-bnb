@@ -21,20 +21,18 @@ for _ in $(seq 1 30); do cast block-number --rpc-url $RPC >/dev/null 2>&1 && bre
 
 PK0=$(cast wallet private-key "$MNEMONIC" 0)
 cd "$ROOT/contracts"
-PRIVATE_KEY=$PK0 \
-AGENT_ADDRESS=$(cast wallet address "$(cast wallet private-key "$MNEMONIC" 2)") \
-  forge script script/Deploy.s.sol --rpc-url $RPC --broadcast >/dev/null
 feed() { forge create src/mocks/MockAggregatorV3.sol:MockAggregatorV3 --rpc-url $RPC --private-key "$PK0" --broadcast --constructor-args 8 "$1" "$2" | awk '/Deployed to/{print $3}'; }
 export ATLAS_FEED_USDT_USD=$(feed "USDT / USD" 100020000)
 export ATLAS_FEED_BNB_USD=$(feed "BNB / USD" 60000000000)
 echo "Atlas mock feeds: USDT $ATLAS_FEED_USDT_USD · BNB $ATLAS_FEED_BNB_USD"
-# switch on the executor's onchain Atlas peg guard (1% band, 1 day max feed age)
-EXECUTOR=$(node -p "require('./deployments/31337.json').executor")
-cast send "$EXECUTOR" "setPegGuard(address,uint16,uint32)" "$ATLAS_FEED_USDT_USD" 100 86400 --rpc-url $RPC --private-key "$PK0" >/dev/null
-
-# the server writes risk scores with its own key, never the owner's
+# Deploy with the peg guard on (1% band, 1 day max feed age) and the server's risk key approved: afterwards every
+# owner action takes 48 hours. The server writes risk scores with its own key, never the owner's.
 PK3=$(cast wallet private-key "$MNEMONIC" 3)
-cast send "$(node -p "require('./deployments/31337.json').registry")" "setUpdater(address,bool)" "$(cast wallet address "$PK3")" true --rpc-url $RPC --private-key "$PK0" >/dev/null
+PRIVATE_KEY=$PK0 \
+AGENT_ADDRESS=$(cast wallet address "$(cast wallet private-key "$MNEMONIC" 2)") \
+RISK_UPDATER_ADDRESS=$(cast wallet address "$PK3") \
+ATLAS_PEG_FEED=$ATLAS_FEED_USDT_USD \
+  forge script script/Deploy.s.sol --rpc-url $RPC --broadcast >/dev/null
 
 cd "$ROOT/web"
 npm run sync >/dev/null

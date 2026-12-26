@@ -26,8 +26,11 @@ interface IAtlasFeed {
 ///
 ///         Atlas peg guard: when an Atlas Oracle feed for the settlement stablecoin is configured,
 ///         every execution reads it onchain. If the stablecoin is off-peg by more than
-///         `maxDepegBps`, no position may grow (exits and reductions still go through), and a
-///         stale feed blocks execution entirely.
+///         `maxDepegBps`, or the feed is stale or unreadable, no position may grow. Exits and
+///         reductions always go through.
+///
+///         Max loss: once a mandate's value falls past its drawdown limit, positions may only shrink
+///         until the user restarts it with `KriyaVault.resetHighWaterMark`.
 contract KriyaExecutor is ReceiverTemplate {
     uint8 public constant REPORT_RISK_UPDATE = 1;
     uint8 public constant REPORT_ALLOCATION = 2;
@@ -43,7 +46,17 @@ contract KriyaExecutor is ReceiverTemplate {
     KriyaVault public immutable vault;
     KriyaStrategyRegistry public immutable registry;
 
+    /// @dev Why positions may not grow in this execution.
+    enum Freeze {
+        NONE,
+        DRAWDOWN,
+        PEG_STALE,
+        PEG_DEPEG
+    }
+
     address public agent;
+    /// @notice Can stop executions at once, and nothing else. Only the owner can start them again.
+    address public pauser;
     bool public paused;
     uint256 public executionCount;
 
@@ -77,8 +90,10 @@ contract KriyaExecutor is ReceiverTemplate {
     event PegChecked(address indexed feed, int256 price, uint256 updatedAt, uint16 depegBps, bool deploymentsFrozen);
     event AgentSet(address agent);
     event PausedSet(bool paused);
+    event PauserSet(address pauser);
 
     error NotAgent();
+    error NotPauser();
     error ProtocolPaused();
     error UnknownReportType(uint8 kind);
     error InvalidPegGuard();
@@ -125,7 +140,19 @@ contract KriyaExecutor is ReceiverTemplate {
         emit PegGuardSet(feed, _maxDepegBps, _maxFeedAge);
     }
 
-    /// @notice Emergency pause: stops all executions from every path.
+    function setPauser(address _pauser) external onlyOwner {
+        pauser = _pauser;
+        emit PauserSet(_pauser);
+    }
+
+    /// @notice Emergency stop for all executions, without the owner's delay. Users can still exit and withdraw.
+    function pause() external {
+        if (msg.sender != pauser && msg.sender != owner()) revert NotPauser();
+        paused = true;
+        emit PausedSet(true);
+    }
+
+    /// @notice Owner switch for all executions, and the only way to resume them.
     function setPaused(bool _paused) external onlyOwner {
         paused = _paused;
         emit PausedSet(_paused);
@@ -187,13 +214,18 @@ contract KriyaExecutor is ReceiverTemplate {
         frozen = depegBps > maxDepegBps;
     }
 
-    /// @dev Reads the feed onchain, emits the reading as evidence, returns whether growth is frozen.
-    function _checkPeg() internal returns (bool frozen) {
-        (bool enabled, int256 price,, uint256 updatedAt, uint16 depegBps, bool stale, bool isFrozen) = pegStatus();
-        if (!enabled) return false;
-        if (stale) revert StalePegFeed(updatedAt, maxFeedAge);
-        emit PegChecked(address(pegFeed), price, updatedAt, depegBps, isFrozen);
-        return isFrozen;
+    /// @dev Reads the feed onchain, emits the reading as evidence, returns whether and why growth is frozen.
+    ///      A feed that cannot be read counts as stale, so a broken oracle never blocks an exit.
+    function _checkPeg() internal returns (Freeze freeze, uint256 updatedAt, uint16 depegBps) {
+        if (address(pegFeed) == address(0)) return (Freeze.NONE, 0, 0);
+        int256 price;
+        bool stale = true;
+        bool offPeg;
+        try this.pegStatus() returns (bool, int256 p, uint8, uint256 at, uint16 d, bool s, bool f) {
+            (price, updatedAt, depegBps, stale, offPeg) = (p, at, d, s, f);
+        } catch {}
+        freeze = stale ? Freeze.PEG_STALE : offPeg ? Freeze.PEG_DEPEG : Freeze.NONE;
+        emit PegChecked(address(pegFeed), price, updatedAt, depegBps, freeze != Freeze.NONE);
     }
 
     // ------------------------------------------------------------------ validation
@@ -274,27 +306,25 @@ contract KriyaExecutor is ReceiverTemplate {
         if (before.allocated && !mandate.getMandate(user).params.autoRebalance) revert AutoRebalanceDisabled(user);
 
         (uint16 portfolioRisk, uint16 reserveBps) = validateAllocation(user, strategies, bps);
-        _checkDrawdown(user, before.totalValue);
-        bool frozen = _checkPeg();
-
-        _rebalance(user, strategies, bps, before.totalValue, frozen);
+        _rebalance(user, strategies, bps, before.totalValue);
         vault.syncHighWaterMark(user);
 
         uint256 id = ++executionCount;
         emit AllocationExecuted(user, id, source, strategies, bps, reserveBps, portfolioRisk, before.totalValue, rationale);
     }
 
-    function _checkDrawdown(address user, uint256 value) internal view {
-        uint16 maxDd = mandate.getMandate(user).params.maxDrawdownBps;
-        uint256 floor = (vault.highWaterMark(user) * (BPS - maxDd)) / BPS;
-        if (value < floor) revert DrawdownExceeded(value, floor);
+    /// @notice Lowest value at which the user's positions may still grow.
+    function drawdownFloor(address user) public view returns (uint256) {
+        return (vault.highWaterMark(user) * (BPS - mandate.getMandate(user).params.maxDrawdownBps)) / BPS;
     }
 
     /// @dev Delta-based: first shrink over-weight positions into the reserve, then grow under-weight ones.
-    ///      While the Atlas peg guard is frozen, growing any position reverts.
-    function _rebalance(address user, address[] memory strategies, uint16[] memory bps, uint256 total, bool frozen)
-        internal
-    {
+    ///      Past the max loss, or while the Atlas peg guard is frozen, growing any position reverts.
+    function _rebalance(address user, address[] memory strategies, uint16[] memory bps, uint256 total) internal {
+        (Freeze freeze, uint256 feedAt, uint16 depegBps) = _checkPeg();
+        uint256 floor = drawdownFloor(user);
+        if (total < floor) freeze = Freeze.DRAWDOWN;
+
         address[] memory list = registry.strategies();
         uint256[] memory targets = new uint256[](list.length);
         for (uint256 i = 0; i < list.length; i++) {
@@ -312,13 +342,11 @@ contract KriyaExecutor is ReceiverTemplate {
         for (uint256 i = 0; i < list.length; i++) {
             uint256 pos = vault.positionOf(user, list[i]);
             if (pos < targets[i]) {
-                if (frozen) revert DeploymentFrozenByPeg(list[i], _depegBps(), maxDepegBps);
+                if (freeze == Freeze.DRAWDOWN) revert DrawdownExceeded(total, floor);
+                if (freeze == Freeze.PEG_STALE) revert StalePegFeed(feedAt, maxFeedAge);
+                if (freeze == Freeze.PEG_DEPEG) revert DeploymentFrozenByPeg(list[i], depegBps, maxDepegBps);
                 vault.moveToStrategy(user, list[i], targets[i] - pos);
             }
         }
-    }
-
-    function _depegBps() internal view returns (uint16 d) {
-        (,,,, d,,) = pegStatus();
     }
 }

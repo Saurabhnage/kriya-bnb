@@ -180,12 +180,26 @@ export function StageBar({ state, readOnly, running, previewing, onRun, onPrevie
                     >
                       {s.mandate.active ? "⏸ Pause agent" : "▶ Resume agent"}
                     </button>
+                    {state.growthFrozen && (
+                      <button
+                        role="menuitem"
+                        className="w-full rounded-lg px-2 py-2 text-left text-sm hover:bg-panel-2 disabled:opacity-40"
+                        disabled={readOnly || disabled}
+                        onClick={() =>
+                          wallet("Restarted: your max loss now counts from today's value", () =>
+                            send("Restarting", { address: deployment.vault, abi: KriyaVaultAbi as Abi, functionName: "resetHighWaterMark" }),
+                          )
+                        }
+                      >
+                        ↻ Restart after max loss
+                      </button>
+                    )}
                     <button
                       role="menuitem"
                       className="w-full rounded-lg px-2 py-2 text-left text-sm text-warn hover:bg-panel-2 disabled:opacity-40"
                       disabled={readOnly || disabled}
                       onClick={() =>
-                        wallet("All capital moved back to the reserve; agent paused", async () => {
+                        wallet("Exited to the reserve; agent paused", async () => {
                           // pause first so the agent cannot redeploy the capital being pulled out
                           if (s.mandate.active) {
                             await send("Pausing agent", { address: deployment.mandate, abi: KriyaMandateAbi as Abi, functionName: "setActive", args: [false] });

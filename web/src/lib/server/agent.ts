@@ -4,6 +4,9 @@ import { z } from "zod";
 import type { Memory } from "./memory";
 import {
   evaluateHealth,
+  growingStrategy,
+  growthFrozen,
+  reduceOnlyAllocation,
   optimizeAllocation,
   validateAllocation,
   type Allocation,
@@ -39,6 +42,7 @@ export type DecisionInput = {
   strategies: StrategyView[]; // risk = verified risk view used for this decision
   positions: { strategy: string; amount: bigint }[];
   idle: bigint;
+  highWaterMark: bigint; // the max-loss limit is measured from here
   market?: MarketContext | null; // CoinMarketCap + Atlas + Cournot (KRIYA Market Risk Engine)
   memory?: MemoryContext | null; // Living Brain
 };
@@ -103,6 +107,7 @@ Hard rules your proposal must satisfy (otherwise it is discarded):
 - Never hold a strategy whose verified risk exceeds maxRisk.
 - Keep at least minReserveBps in the USDC reserve (risk 2).
 - Portfolio risk = sum(bps_i * risk_i) + reserveBps * 2, divided by 10000, must be <= maxRisk.
+- When growthFrozen is true the mandate is past its max loss: every strategy's bps must be at or below its current bps.
 - bps are integers; total allocated bps <= 10000 - minReserveBps.
 
 You also receive:
@@ -121,6 +126,7 @@ function describe(input: DecisionInput, trigger: string) {
       trigger,
       mandate: { ...input.params, allowedStrategies: input.allowed },
       capitalUsdc: fmt(total),
+      growthFrozen: growthFrozen(input.params, input.highWaterMark, total),
       // exact figures from the policy engine, so the rationale never relies on model arithmetic
       currentPortfolio: (() => {
         const h = evaluateHealth(input.params, input.allowed, input.strategies, input.positions, input.idle);
@@ -202,8 +208,16 @@ export async function propose(input: DecisionInput): Promise<Proposal> {
   if (hit && Date.now() - hit.createdAt < CACHE_MS) return hit;
 
   const trigger = triggerFor(input);
-  const baseline = optimizeAllocation(input.params, input.allowed, input.strategies);
-  const check = (a: Allocation) => validateAllocation(input.params, input.allowed, input.strategies, a);
+  const total = input.positions.reduce((a, p) => a + p.amount, input.idle);
+  const frozen = growthFrozen(input.params, input.highWaterMark, total);
+  const baseline = frozen
+    ? reduceOnlyAllocation(input.params, input.allowed, input.strategies, input.positions, total)
+    : optimizeAllocation(input.params, input.allowed, input.strategies);
+  const check = (a: Allocation): Validation => {
+    const grows = frozen ? growingStrategy(a, input.positions, total) : null;
+    if (grows) return { ok: false, error: "DrawdownExceeded", detail: `past the max loss, ${grows} may not grow` };
+    return validateAllocation(input.params, input.allowed, input.strategies, a);
+  };
 
   let proposal: Proposal | null = null;
   let llmRejected: Proposal["llmRejected"];
@@ -239,7 +253,9 @@ export async function propose(input: DecisionInput): Promise<Proposal> {
     const s = (a: string) => input.strategies.find((x) => x.address.toLowerCase() === a.toLowerCase())?.name ?? a;
     proposal = {
       allocation: baseline,
-      rationale: `Deterministic optimizer: highest-yield strategies within risk ${input.params.maxRisk}, ${input.params.maxExposureBps / 100}% cap each, ${input.params.minReserveBps / 100}% reserve. ${baseline.map((a) => `${s(a.strategy).split(" - ")[0]} ${a.bps / 100}%`).join(", ")}.`,
+      rationale: frozen
+        ? `Past the ${input.params.maxDrawdownBps / 100}% max loss: positions only shrink until you restart. ${baseline.map((a) => `${s(a.strategy).split(" - ")[0]} ${a.bps / 100}%`).join(", ") || "All capital to the reserve"}.`
+        : `Deterministic optimizer: highest-yield strategies within risk ${input.params.maxRisk}, ${input.params.maxExposureBps / 100}% cap each, ${input.params.minReserveBps / 100}% reserve. ${baseline.map((a) => `${s(a.strategy).split(" - ")[0]} ${a.bps / 100}%`).join(", ")}.`,
       analysis: input.strategies.map((x) => ({
         strategy: x.address,
         assessment: x.risk > input.params.maxRisk ? `Excluded: risk ${x.risk} > ${input.params.maxRisk}` : `Eligible: ${x.apyBps / 100}% APY, risk ${x.risk}`,

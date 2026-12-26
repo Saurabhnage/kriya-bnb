@@ -2,7 +2,7 @@
 // contracts/test/Kriya.t.sol so the TypeScript copy and KriyaExecutor cannot drift apart.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateHealth, optimizeAllocation, unsafeExposureBps, validateAllocation, type MandateParams, type StrategyView } from "./policy";
+import { evaluateHealth, growingStrategy, growthFrozen, optimizeAllocation, reduceOnlyAllocation, unsafeExposureBps, validateAllocation, type MandateParams, type StrategyView } from "./policy";
 
 const params: MandateParams = {
   maxRisk: 40,
@@ -119,5 +119,25 @@ test("the guardrail test split breaks the exposure cap of every mandate", () => 
     const loose = { ...params, maxRisk: 100, minReserveBps: 0, maxExposureBps: cap };
     const v = validateAllocation(loose, all, universe(), [{ strategy: B, bps: unsafeExposureBps(cap) }]);
     assert.equal(v.ok ? "ok" : v.error, "ExposureExceeded", `cap ${cap}`);
+  }
+});
+
+test("past the max loss, proposals only ever shrink positions and still fit the mandate", () => {
+  assert.equal(growthFrozen(params, 1_000n, 950n), false);
+  assert.equal(growthFrozen(params, 1_000n, 949n), true);
+
+  const positions = [{ strategy: A, amount: 350n }, { strategy: B, amount: 400n }];
+  // B breaches the risk limit: drop it, keep A where it is instead of moving B's capital into it
+  assert.deepEqual(reduceOnlyAllocation(params, all, universe(48), positions, 1_000n), [{ strategy: A, bps: 3500 }]);
+  assert.equal(growingStrategy([{ strategy: A, bps: 4000 }], positions, 1_000n), A);
+
+  for (let i = 0; i < 500; i++) {
+    const n = (max: number) => BigInt(Math.floor(Math.random() * max));
+    const held = [{ strategy: A, amount: n(1_000) }, { strategy: B, amount: n(1_000) }, { strategy: C, amount: n(1_000) }];
+    const total = held.reduce((t, p) => t + p.amount, 1n + n(1_000));
+    const u = universe(Number(n(100)));
+    const out = reduceOnlyAllocation(params, all, u, held, total);
+    assert.equal(validateAllocation(params, all, u, out).ok, true);
+    assert.equal(growingStrategy(out, held, total), null);
   }
 });

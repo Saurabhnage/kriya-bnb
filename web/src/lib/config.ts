@@ -34,6 +34,8 @@ type Deployment = {
   /** Atlas feed used by the executor's onchain peg guard (zero address = disabled). */
   pegFeed: Address;
   agent: Address;
+  /** 48-hour timelock that owns every contract. Absent on deployments made before it existed. */
+  timelock?: Address;
   strategyA: Address;
   strategyB: Address;
   strategyC: Address;

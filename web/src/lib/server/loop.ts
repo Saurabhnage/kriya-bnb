@@ -3,7 +3,7 @@ import { BaseError, ContractFunctionRevertedError, type Address, type Hex } from
 import { agentWallet, publicClient, riskWallet } from "./chain";
 import { deployment } from "../config";
 import { KriyaExecutorAbi, KriyaMandateAbi, KriyaStrategyRegistryAbi } from "../generated/abis";
-import { evaluateHealth, unsafeExposureBps, type StrategyView } from "../policy";
+import { evaluateHealth, growthFrozen, unsafeExposureBps, type StrategyView } from "../policy";
 import { propose, type DecisionInput, type Proposal } from "./agent";
 import { listMandateUsers, readSnapshot, readStrategies } from "./state";
 import { getRiskFeed, journal } from "./store";
@@ -35,6 +35,7 @@ export async function decisionInput(user: Address, risks?: Record<string, number
     strategies: withRisks(snap.strategies, risks),
     positions: snap.positions,
     idle: snap.idle,
+    highWaterMark: snap.highWaterMark,
     market: intel
       ? {
           regime: intel.regime,
@@ -188,6 +189,10 @@ export async function runKeeper(only?: Address, onStep?: (step: LoopStep) => voi
     const h = evaluateHealth(input.params, input.allowed, strategies, input.positions, input.idle);
     if (h.totalValue === 0n || (h.allocated && !h.violated)) {
       push({ step: "DETECT", status: "ok", detail: `${user.slice(0, 8)}: mandate safe (risk ${h.portfolioRisk}/${input.params.maxRisk})` });
+      continue;
+    }
+    if (!h.allocated && growthFrozen(input.params, input.highWaterMark, h.totalValue)) {
+      push({ step: "DETECT", status: "skip", detail: `${user.slice(0, 8)}: past the max loss, waiting for the owner to restart` });
       continue;
     }
     push({
