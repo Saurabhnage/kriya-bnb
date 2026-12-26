@@ -189,7 +189,7 @@ export function MandateBuilder({ state, user, readOnly, onDone }: Props) {
           <Slider label="Max risk" value={maxRisk} set={setMaxRisk} min={5} max={100} hint="No held strategy, and not the portfolio, may exceed it" />
           <Slider label="Max strategy exposure" value={maxExposure} set={setMaxExposure} min={5} max={100} unit="%" hint="Cap per strategy" />
           <Slider label="Min USDC reserve" value={minReserve} set={setMinReserve} min={0} max={90} unit="%" hint="Liquidity kept in reserve" />
-          <Slider label="Max drawdown" value={maxDrawdown} set={setMaxDrawdown} min={1} max={50} unit="%" hint="Execution refused below this loss" />
+          <Slider label="Max drawdown" value={maxDrawdown} set={setMaxDrawdown} min={1} max={50} unit="%" hint="Past this loss, the agent can only reduce positions until you restart" />
         </div>
         <label className="mt-5 flex items-center justify-between rounded-lg border border-line px-3 py-2">
           <span>Autonomous rebalancing</span>

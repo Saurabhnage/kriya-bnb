@@ -1,7 +1,8 @@
 import "server-only";
-import { createPublicClient, createWalletClient, http, type Hex } from "viem";
+import { createPublicClient, createWalletClient, http, keccak256, parseAbi, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, PUBLIC_RPC_URL } from "../config";
+import { chain, deployment, PUBLIC_RPC_URL } from "../config";
+import { KriyaStrategyRegistryAbi } from "../generated/abis";
 
 const RPC_URL = process.env.RPC_URL ?? PUBLIC_RPC_URL;
 
@@ -50,5 +51,23 @@ function wallet(envName: string) {
 /** Signer for the KRIYA agent role on KriyaExecutor (bounded: can only call executeAllocation). */
 export const agentWallet = () => wallet("AGENT_PRIVATE_KEY");
 
-/** Protocol owner. Used by the keeper to write market-verified risk scores onchain. */
-export const adminWallet = () => wallet(process.env.ADMIN_PRIVATE_KEY ? "ADMIN_PRIVATE_KEY" : "AGENT_PRIVATE_KEY");
+const TIMELOCK_ABI = parseAbi(["function hasRole(bytes32 role, address account) view returns (bool)"]);
+const PROPOSER_ROLE = keccak256(toBytes("PROPOSER_ROLE"));
+
+/**
+ * Signer that writes market-verified risk scores to KriyaStrategyRegistry. It must be an approved updater
+ * (`setUpdater`) and nothing else: the protocol owner's key controls every contract, so it never
+ * belongs on this server, and the keeper refuses to use it.
+ */
+export async function riskWallet() {
+  const w = wallet("RISK_UPDATER_PRIVATE_KEY");
+  const owner = await publicClient.readContract({ address: deployment.registry, abi: KriyaStrategyRegistryAbi, functionName: "owner" });
+  // the contracts are owned by a timelock, so the owner's key is the one that may schedule its actions
+  const schedules = deployment.timelock
+    ? await publicClient.readContract({ address: deployment.timelock, abi: TIMELOCK_ABI, functionName: "hasRole", args: [PROPOSER_ROLE, w.account.address] })
+    : false;
+  if (schedules || owner.toLowerCase() === w.account.address.toLowerCase()) {
+    throw new Error("RISK_UPDATER_PRIVATE_KEY is the protocol owner's key. Use a separate key approved with setUpdater.");
+  }
+  return w;
+}

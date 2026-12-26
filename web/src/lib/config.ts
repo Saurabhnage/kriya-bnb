@@ -1,8 +1,10 @@
 import { defineChain, type Address } from "viem";
 import { foundry, bsc, bscTestnet } from "viem/chains";
 import { deployments } from "./generated/deployments";
+import { resolveDemoMode } from "./demo";
 
 export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 97);
+export const DEMO_MODE = resolveDemoMode(process.env.NEXT_PUBLIC_DEMO_MODE, CHAIN_ID);
 
 const local = defineChain({ ...foundry, rpcUrls: { default: { http: ["http://127.0.0.1:8545"] } } });
 const CHAINS = {
@@ -32,6 +34,8 @@ type Deployment = {
   /** Atlas feed used by the executor's onchain peg guard (zero address = disabled). */
   pegFeed: Address;
   agent: Address;
+  /** 48-hour timelock that owns every contract. Absent on deployments made before it existed. */
+  timelock?: Address;
   strategyA: Address;
   strategyB: Address;
   strategyC: Address;

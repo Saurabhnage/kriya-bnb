@@ -10,7 +10,7 @@ contract KriyaMandate is Ownable {
     struct Params {
         uint16 maxRisk; // max risk score (0-100) for any held strategy AND for the portfolio
         uint16 maxExposureBps; // max share of capital in any single strategy
-        uint16 maxDrawdownBps; // max loss from high-water mark before execution is refused
+        uint16 maxDrawdownBps; // max loss from high-water mark before positions may only shrink
         uint16 minReserveBps; // liquidity requirement: min share kept in USDC reserve
         bool autoRebalance;
         string objective;
@@ -34,12 +34,18 @@ contract KriyaMandate is Ownable {
     event VaultSet(address vault);
 
     error NotAuthorized();
+    error VaultAlreadySet();
+    error ZeroAddress();
     error InvalidParams(string reason);
     error NoMandate(address user);
 
     constructor() Ownable(msg.sender) {}
 
+    /// @notice Wires the vault once, at deployment. It can never be swapped: the vault may write mandates
+    ///         (`setMandateFor`), so a new one could widen what a user allowed.
     function setVault(address _vault) external onlyOwner {
+        if (vault != address(0)) revert VaultAlreadySet();
+        if (_vault == address(0)) revert ZeroAddress();
         vault = _vault;
         emit VaultSet(_vault);
     }

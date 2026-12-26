@@ -62,20 +62,28 @@ jobs:
           for i in $(seq 1 30); do cast block-number >/dev/null 2>&1 && break; sleep 1; done
           PRIVATE_KEY=$(cast wallet private-key "$MNEMONIC" 0) \
           AGENT_ADDRESS=$(cast wallet address $(cast wallet private-key "$MNEMONIC" 2)) \
+          RISK_UPDATER_ADDRESS=$(cast wallet address $(cast wallet private-key "$MNEMONIC" 3)) \
           forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
-      - name: Start the KRIYA server against Anvil
+      - name: Access checks with demo mode off, then the demo flow with it on
         working-directory: web
         run: |
           npm ci
           npm run sync
           export NEXT_PUBLIC_CHAIN_ID=31337 KRIYA_LLM=off
-          export ADMIN_PRIVATE_KEY=$(cast wallet private-key "$MNEMONIC" 0)
+          export RISK_UPDATER_PRIVATE_KEY=$(cast wallet private-key "$MNEMONIC" 3)
           export AGENT_PRIVATE_KEY=$(cast wallet private-key "$MNEMONIC" 2)
-          npx next dev -p 3001 > /tmp/next.log 2>&1 &
-          for i in $(seq 1 90); do curl -sf http://localhost:3001/api/risk-feed >/dev/null && break; sleep 2; done
-      - name: Run end-to-end suite
-        working-directory: web
-        run: npm run e2e
+          export SESSION_SECRET=ci-session-secret-0123456789abcdef KEEPER_SECRET=ci-keeper-secret-0123456789abcdef
+          serve() {
+            npx next dev -p 3001 >> /tmp/next.log 2>&1 &
+            for i in $(seq 1 90); do curl -sf http://localhost:3001/api/risk-feed >/dev/null && return; sleep 2; done
+            return 1
+          }
+          serve
+          npm run e2e:access
+          fuser -k 3001/tcp; sleep 2
+          export NEXT_PUBLIC_DEMO_MODE=on
+          serve
+          npm run e2e
       - if: failure()
         run: tail -100 /tmp/next.log
 

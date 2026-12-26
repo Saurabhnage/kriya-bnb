@@ -14,4 +14,5 @@ export const MandateAbi = parseAbi([
 
 export const VaultAbi = parseAbi([
   "function positionsOf(address user) view returns (address[] strategies, uint256[] amounts, uint256 idle, uint256 total)",
+  "function highWaterMark(address user) view returns (uint256)",
 ])

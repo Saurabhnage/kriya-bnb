@@ -349,7 +349,7 @@ contract KriyaTest is Test {
         assertEq(vault.idleOf(user), 800e6);
     }
 
-    function test_PegGuardStaleFeedBlocksExecution() public {
+    function test_PegGuardStaleFeedBlocksGrowth() public {
         MockAggregatorV3 feed = _pegFeed(1e8);
         uint256 updated = feed.updatedAt();
         vm.warp(block.timestamp + 1 days + 1);

@@ -11,7 +11,7 @@ export function friendlyError(err: unknown, gas: GasInfo = DEFAULT_GAS): Friendl
   const text = [e.shortMessage, e.message, e.details].filter(Boolean).join(" ");
 
   if (/user rejected|user denied|denied transaction|rejected the request/i.test(text)) {
-    return { message: "You rejected the transaction in MetaMask." };
+    return { message: "You rejected the request in MetaMask." };
   }
   if (e.code === -32002 || /requested resource not available|already pending/i.test(text)) {
     return { message: "MetaMask has a pending request — open the extension and finish or reject it." };

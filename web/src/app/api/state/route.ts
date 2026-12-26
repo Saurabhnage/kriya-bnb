@@ -1,6 +1,6 @@
 import { readActivity, readSnapshot } from "@/lib/server/state";
 import { getRiskFeed, type JournalEntry } from "@/lib/server/store";
-import { evaluateHealth } from "@/lib/policy";
+import { evaluateHealth, growthFrozen } from "@/lib/policy";
 import { withRisks } from "@/lib/server/loop";
 import { buildLastRun } from "@/lib/server/lastRun";
 import type { Proposal } from "@/lib/server/agent";
@@ -64,7 +64,9 @@ export async function GET(request: Request) {
     const latestDecision = toDecision([...journal].reverse().find((j) => j.kind === "decide" && j.data));
     const lastRun = buildLastRun(journal, riskHistory);
 
-    return json({ snapshot: snap, feed, pending, activity, riskHistory, lastRun, latestDecision, act });
+    const frozen = snap.mandate.exists && growthFrozen(snap.mandate.params, snap.highWaterMark, snap.total);
+
+    return json({ snapshot: snap, growthFrozen: frozen, feed, pending, activity, riskHistory, lastRun, latestDecision, act });
   } catch (err) {
     return fail(err, 400);
   }

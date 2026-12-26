@@ -148,6 +148,50 @@ export function evaluateHealth(
   return h;
 }
 
+/** Past the mandate's max loss, KriyaExecutor lets positions shrink but not grow until the user restarts. */
+export const growthFrozen = (params: MandateParams, highWaterMark: bigint, total: bigint) =>
+  total < (highWaterMark * BigInt(BPS - params.maxDrawdownBps)) / BigInt(BPS);
+
+/** First strategy that would hold more than it does now, or null when the allocation only shrinks positions. */
+export function growingStrategy(allocation: Allocation, positions: { strategy: string; amount: bigint }[], total: bigint): string | null {
+  const grows = allocation.find(
+    (a) => (total * BigInt(a.bps)) / BigInt(BPS) > (positions.find((p) => eq(p.strategy, a.strategy))?.amount ?? 0n),
+  );
+  return grows?.strategy ?? null;
+}
+
+/**
+ * What the optimizer does while growth is frozen: drop positions the mandate no longer accepts, cap the
+ * others, and trim the riskiest until the reserve and portfolio risk fit. Never grows a position.
+ */
+export function reduceOnlyAllocation(
+  params: MandateParams,
+  allowed: string[],
+  strategies: StrategyView[],
+  positions: { strategy: string; amount: bigint }[],
+  total: bigint,
+): Allocation {
+  if (total === 0n) return [];
+  const riskOf = (a: string) => strategies.find((s) => eq(s.address, a))?.risk ?? 100;
+  const out = positions
+    .filter((p) => p.amount > 0n && allowed.some((a) => eq(a, p.strategy)) && riskOf(p.strategy) <= params.maxRisk)
+    .map((p) => ({ strategy: p.strategy, bps: Math.min(Number((p.amount * BigInt(BPS)) / total), params.maxExposureBps) }))
+    .filter((a) => a.bps > 0)
+    .sort((a, b) => riskOf(b.strategy) - riskOf(a.strategy));
+  // an empty allocation is always valid, so this ends
+  while (out.length && !validateAllocation(params, allowed, strategies, out).ok) {
+    out[0].bps -= 100;
+    if (out[0].bps <= 0) out.shift();
+  }
+  return out;
+}
+
+/**
+ * Single-strategy share for the guardrail test: 60%, or 10 points above the mandate's exposure cap
+ * when that is higher, so it breaks every mandate (the contract checks exposure before the total).
+ */
+export const unsafeExposureBps = (maxExposureBps: number) => Math.max(6_000, maxExposureBps + 1_000);
+
 /**
  * Deterministic optimizer: the transparent baseline and the safety fallback for the LLM.
  * Keeps the mandated reserve, then fills eligible strategies (risk within mandate) in order of
