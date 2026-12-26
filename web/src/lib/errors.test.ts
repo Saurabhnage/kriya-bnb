@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { friendlyError } from "./errors";
 
 test("user rejection", () =>
-  assert.match(friendlyError(new Error("User rejected the request.")).message, /rejected the transaction/));
+  assert.match(friendlyError(new Error("User rejected the request.")).message, /rejected the request/));
 
 test("pending MetaMask request", () =>
   assert.match(friendlyError({ code: -32002, message: "Requested resource not available." }).message, /pending request/));

@@ -6,6 +6,8 @@ import { readNdjson } from "@/lib/stream";
 import type { Decision, LoopStep, ProposalResponse, StateResponse } from "@/lib/client";
 import { api } from "@/lib/client";
 import { txUrl } from "@/lib/config";
+import { DEMO_MODE } from "@/lib/config";
+import { useLogin } from "./useLogin";
 import { useToast } from "./Toasts";
 import { MandateCard } from "./dashboard/MandateCard";
 import { AllocationPanel } from "./dashboard/AllocationPanel";
@@ -28,6 +30,7 @@ type Props = {
 /** Mission control: one screen on desktop (≥1100px), stacked in priority order below that. */
 export function Dashboard({ state, user, readOnly, refresh, onRunningChange }: Props) {
   const toast = useToast();
+  const login = useLogin();
   const [live, setLive] = useState<LoopStep[] | null>(null);
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<Decision | null>(null);
@@ -45,6 +48,7 @@ export function Dashboard({ state, user, readOnly, refresh, onRunningChange }: P
     setRun(true);
     setLive([]);
     try {
+      await login();
       const res = await fetch("/api/keeper/run", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -75,6 +79,7 @@ export function Dashboard({ state, user, readOnly, refresh, onRunningChange }: P
   async function previewDecision() {
     setPreviewing(true);
     try {
+      await login();
       const p = await api<ProposalResponse>("/api/agent/propose", { user });
       setPreview({ ...p, ts: Date.now(), source: "AGENT" });
     } catch (err) {
@@ -89,8 +94,10 @@ export function Dashboard({ state, user, readOnly, refresh, onRunningChange }: P
     <>
       {readOnly && (
         <p className="mb-3 rounded-xl border border-accent-2/30 bg-accent-2/5 px-4 py-2 text-xs text-muted">
-          <span className="text-ink">Viewing a live mandate read-only.</span> The demo buttons at the bottom run the KRIYA keeper on the server, so you can
-          watch the full loop without a wallet. Connect a wallet to program your own mandate.
+          <span className="text-ink">Viewing a live mandate read-only.</span> {DEMO_MODE
+            ? "On the public demo mandate, the buttons at the bottom run the KRIYA keeper on the server, so you can watch the full loop without a wallet. "
+            : ""}
+          Connect a wallet to program your own mandate.
         </p>
       )}
       <div className="grid grid-cols-1 gap-3 min-[1100px]:h-[calc(100vh-148px)] min-[1100px]:grid-cols-12 min-[1100px]:pb-0">

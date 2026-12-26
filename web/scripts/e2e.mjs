@@ -2,11 +2,14 @@
 //
 //   1. anvil, then deploy to it (README "Run locally")
 //   2. in web/: npm run sync, then start the server on :3001 with
-//      NEXT_PUBLIC_CHAIN_ID=31337 KRIYA_LLM=off ADMIN_PRIVATE_KEY=<anvil #0> AGENT_PRIVATE_KEY=<anvil #2>
+//      NEXT_PUBLIC_CHAIN_ID=31337 NEXT_PUBLIC_DEMO_MODE=on KRIYA_LLM=off AGENT_PRIVATE_KEY=<anvil #2>
+//      RISK_UPDATER_PRIVATE_KEY=<anvil #3, approved with registry.setUpdater> SESSION_SECRET and KEEPER_SECRET (32+ chars)
 //      npx next dev -p 3001
 //   3. npm run e2e
 // CI runs exactly this (.github/workflows/ci.yml).
 //
+// Demo mode treats this account's mandate as the public demo mandate, so no login is needed here. Logins and
+// refusals are covered by e2e-access.mjs and e2e-market.mjs.
 // A fresh Anvil account plays the user (real wallet transactions); the API is driven exactly
 // as the dashboard drives it. Every assertion checks onchain state, not API responses alone.
 import assert from "node:assert/strict";

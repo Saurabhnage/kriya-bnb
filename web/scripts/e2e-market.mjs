@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createPublicClient, createWalletClient, encodeAbiParameters, http, parseAbi, parseAbiParameters, parseUnits } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
+import { login } from "./e2e-login.mjs";
 
 const API = process.env.E2E_API ?? "http://localhost:3001";
 const MODE_FILE = process.env.MOCK_MODE_FILE;
@@ -29,6 +30,10 @@ const vaultAbi = parseAbi([
 const registryAbi = parseAbi(["function getAll() view returns (address[], (string name, uint16 apyBps, uint16 risk, uint64 updatedAt, bool active)[])"]);
 const usd = (n) => parseUnits(String(n), 6);
 
+// this wallet is not the public demo mandate, so it logs in like any user
+const { cookie } = await login(API, user);
+assert.ok(cookie, "login");
+
 let passed = 0;
 const step = async (name, fn) => {
   process.stdout.write(`• ${name} … `);
@@ -37,11 +42,11 @@ const step = async (name, fn) => {
   console.log("ok");
 };
 const api = async (path, body) => {
-  const res = await fetch(API + path, { method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(API + path, { method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, data: await res.json() };
 };
 const runLoop = async () => {
-  const res = await fetch(API + "/api/keeper/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: user.address }) });
+  const res = await fetch(API + "/api/keeper/run", { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ user: user.address }) });
   return (await res.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
 };
 const send = async (address, abi, functionName, args) => {

@@ -2,12 +2,13 @@
 
 import { useState, useSyncExternalStore } from "react";
 import type { Abi } from "viem";
-import { deployment } from "@/lib/config";
+import { DEMO_MODE, deployment } from "@/lib/config";
 import { ACTS, type Act } from "@/lib/act";
 import { KriyaMandateAbi, KriyaVaultAbi } from "@/lib/generated/abis";
 import { api, usd, type StateResponse } from "@/lib/client";
 import { useTx } from "../useTx";
 import { txUrl } from "@/lib/config";
+import { useLogin } from "../useLogin";
 import { useToast } from "../Toasts";
 
 const KEY = "kriya.stagebar.collapsed";
@@ -38,15 +39,16 @@ type Props = {
 
 export function StageBar({ state, readOnly, running, previewing, onRun, onPreview, refresh }: Props) {
   const toast = useToast();
+  const login = useLogin();
   const { send, busy: txBusy } = useTx();
   const [busy, setBusy] = useState<Action | null>(null);
   const [menu, setMenu] = useState(false);
   const stored = useSyncExternalStore(subscribe, readCollapsed, () => false);
   const [collapsedLocal, setCollapsedLocal] = useState<boolean | null>(null);
-  const collapsed = collapsedLocal ?? stored;
+  const collapsed = DEMO_MODE && (collapsedLocal ?? stored);
   const s = state.snapshot;
   const act: Act = state.act;
-  const suggested = SUGGESTED[String(act)];
+  const suggested = DEMO_MODE || act === 2 || act === 5 ? SUGGESTED[String(act)] : null;
   const b = s.strategies.find((x) => x.name.startsWith("Strategy B"));
   const disabled = running || !!busy || !!txBusy;
 
@@ -96,6 +98,7 @@ export function StageBar({ state, readOnly, running, previewing, onRun, onPrevie
   return (
     <div className="mt-3 rounded-xl border border-line bg-[#0a0d12]/95 backdrop-blur min-[1100px]:fixed min-[1100px]:inset-x-0 min-[1100px]:bottom-0 min-[1100px]:z-40 min-[1100px]:mt-0 min-[1100px]:rounded-none min-[1100px]:border-x-0 min-[1100px]:border-b-0">
       <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 min-[1100px]:h-[60px] min-[1100px]:flex-nowrap">
+        {DEMO_MODE && (<>
         <button className="label shrink-0 hover:text-ink" onClick={toggle} aria-expanded={!collapsed}>
           {collapsed ? "▴ Demo" : "▾ Demo"}
         </button>
@@ -118,13 +121,14 @@ export function StageBar({ state, readOnly, running, previewing, onRun, onPrevie
             );
           })}
         </ol>
+        </>)}
         {!collapsed && (
           <>
-            <span className="hidden truncate text-xs text-muted min-[1700px]:inline">Next: {ACTS.find((a) => a.id === act)?.next}</span>
+            {DEMO_MODE && <span className="hidden truncate text-xs text-muted min-[1700px]:inline">Next: {ACTS.find((a) => a.id === act)?.next}</span>}
             <div className="ml-auto flex flex-wrap items-center gap-2 min-[1100px]:flex-nowrap">
               {button("preview", "Preview decision", onPreview)}
               {button("run", "Run loop", onRun)}
-              {b &&
+              {DEMO_MODE && b &&
                 button("spike", "Spike B → 48", () =>
                   run("spike", async () => {
                     await api("/api/risk-feed", { strategy: b.address, risk: 48 });
@@ -132,8 +136,9 @@ export function StageBar({ state, readOnly, running, previewing, onRun, onPrevie
                   }),
                   "btn-warn",
                 )}
-              {button("guard", "Guardrail test", () =>
+              {DEMO_MODE && button("guard", "Guardrail test", () =>
                 run("guard", async () => {
+                  await login();
                   const r = await api<{ hash: string; status: string; reason: string; pct: number }>("/api/agent/guardrail", { user: s.user });
                   if (r.status !== "reverted") throw new Error(`Guardrail test failed: a ${r.pct}% allocation was not rejected (tx ${r.hash}).`);
                   const url = txUrl(r.hash);
@@ -143,7 +148,7 @@ export function StageBar({ state, readOnly, running, previewing, onRun, onPrevie
                   );
                 }),
               )}
-              {button("reset", "Reset feed", () =>
+              {DEMO_MODE && button("reset", "Reset feed", () =>
                 run("reset", async () => {
                   await api("/api/risk-feed", { reset: true });
                   toast.info("External risk feed reset to baseline. Run loop to verify it onchain.");

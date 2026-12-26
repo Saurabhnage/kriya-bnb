@@ -1,6 +1,6 @@
 import "server-only";
 import { BaseError, ContractFunctionRevertedError, type Address, type Hex } from "viem";
-import { adminWallet, agentWallet, publicClient } from "./chain";
+import { agentWallet, publicClient, riskWallet } from "./chain";
 import { deployment } from "../config";
 import { KriyaExecutorAbi, KriyaMandateAbi, KriyaStrategyRegistryAbi } from "../generated/abis";
 import { evaluateHealth, unsafeExposureBps, type StrategyView } from "../policy";
@@ -160,7 +160,7 @@ export async function runKeeper(only?: Address, onStep?: (step: LoopStep) => voi
     return r !== undefined && r !== s.risk;
   });
   if (changed.length) {
-    const wallet = adminWallet();
+    const wallet = await riskWallet();
     const hash = await wallet.writeContract({
       address: deployment.registry,
       abi: KriyaStrategyRegistryAbi,
